@@ -1,0 +1,140 @@
+import pygame
+import sys
+
+pygame.init()
+
+# 화면 설정
+WIDTH, HEIGHT = 800, 600
+screen = pygame.display.set_mode((WIDTH, HEIGHT))
+pygame.display.set_caption("Jump Example")
+
+clock = pygame.time.Clock()
+
+# 바닥 설정
+ground_y = 500
+
+
+
+# 객체 설정
+width = 50
+height = 50
+x = 100
+y = ground_y-height
+
+contact1=False
+contact2=False
+contact3=False
+
+life=100
+
+
+#장애물 객체 설정
+o_info = []
+o_info.append([600,ground_y - 150,70,150,10,False,(200, 100, 255)])
+o_info.append([700,ground_y - 400,70,160,17.253,False,( 31, 198, 69)])
+o_info.append([750,ground_y - 150,140,100,24.986,False,(131, 198, 69)])
+
+o_info.append([750,ground_y - 70,300,200,80,False,(255, 0, 0)])
+
+
+
+# 점프 설정
+velocity_y = 0
+gravity = 0.8
+jump_power = -19
+is_jumping = False
+
+
+
+
+def contact_judge():
+      global life
+      for x in range(len(o_info)):
+            templist = o_info[x]
+            if templist[0] < -templist[2]-100:
+                  templist[0] = WIDTH+100
+            if x < templist[0] + templist[2] and\
+                  x + width > templist[0] and\
+                  y < templist[1] + templist[3] and\
+                  y + height > templist[1]:
+
+                  if templist[5]==False:
+                        print("접촉!")
+                        life-=1
+                        print(life)
+                        templist[5]=True
+                  else:
+                        templist[5]=False
+
+def draw_o():
+      for x in range(len(o_info)):
+        templist = o_info[x]
+        pygame.draw.rect(screen, templist[6],
+                         (templist[0], templist[1],templist[2],templist[3]))
+
+def move_o():
+      for x in range(len(o_info)):
+        o_info[x][0]-=o_info[x][4]
+
+
+
+while True:
+    screen.fill((255, 255, 255))
+
+    for event in pygame.event.get():
+        if event.type == pygame.QUIT:
+            pygame.quit()
+            sys.exit()
+
+        # 스페이스바 입력
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_SPACE and not is_jumping:
+                velocity_y = jump_power
+                is_jumping = True
+
+    # 중력 적용
+    if is_jumping:
+        velocity_y += gravity
+        y += velocity_y
+
+    # 바닥 충돌
+    if y + height >= ground_y:
+        y = ground_y - height
+        velocity_y = 0
+        is_jumping = False
+
+    
+
+    # 바닥 그리기
+    pygame.draw.line(screen, (0, 0, 0),
+                     (0, ground_y), (WIDTH, ground_y), 3)
+
+    # 객체 그리기
+    pygame.draw.rect(screen, (0, 100, 255),
+                     (x, y, width, height))
+
+    # 장애물 객체 그리기
+
+    draw_o()
+    
+    # 장애물 움직이기
+
+    move_o()
+    
+
+    # 장애물 첩촉판단.
+    contact_judge()
+
+    #생명바 그리기
+    for x in range(life):
+          pygame.draw.rect(screen, (255, 10, 10),(10+30*x, 20, 20, 20))
+
+    if life<=0:
+          print("끝")
+          break
+
+
+
+    pygame.display.update()
+    clock.tick(60)
+
