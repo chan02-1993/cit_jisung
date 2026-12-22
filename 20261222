@@ -1,0 +1,915 @@
+
+import random
+import math
+import hashlib
+from pathlib import Path
+
+
+# ==================================================
+# 1. 게임 설정
+# ==================================================
+
+WIDTH = 800
+HEIGHT = 600
+
+WALL = 15
+
+# 막대기
+BAR_WIDTH = 120
+BAR_HEIGHT = 18
+BAR_Y = HEIGHT - 100
+BAR_SPEED = 8
+
+# 공
+BALL_RADIUS = 13
+
+# 초기 공 속도
+INITIAL_BALL_SPEED_X = 5
+INITIAL_BALL_SPEED_Y = -5
+
+# 공의 속도 증가
+SPEED_INCREASE = 1.01
+
+# 벽 충돌 시 각도 변화 범위
+WALL_ANGLE = 5.0
+
+# 서브스텝 이동 거리 제한
+MAX_SUBSTEP_DISTANCE = 4.0
+
+# 최대 게임 프레임
+MAX_FRAMES = 100_000
+
+
+# ==================================================
+# 2. 유전 알고리즘 설정
+# ==================================================
+
+GRID_SIZE = 30
+
+GENE_COUNT = GRID_SIZE * GRID_SIZE
+
+POPULATION_SIZE = 64
+
+ELITE_COUNT = 16
+
+CHILD_COUNT = POPULATION_SIZE - ELITE_COUNT
+
+MUTATION_RATE = 0.01
+
+
+# ==================================================
+# 3. 저장 경로
+# ==================================================
+
+try:
+    BASE_DIR = Path(__file__).resolve().parent
+except NameError:
+    BASE_DIR = Path.cwd()
+
+SAVE_DIR = BASE_DIR / "shulker_elites"
+
+
+def get_gene_filename(index):
+
+    return SAVE_DIR / f"gene_{index + 1:02d}.txt"
+
+
+# ==================================================
+# 4. 개체 클래스
+# ==================================================
+
+class Agent:
+
+    def __init__(self, genes):
+
+        self.genes = genes[:]
+
+        # 동일한 유전자는 항상 동일한 무작위
+        # 벽 충돌 각도 순서를 사용한다.
+        digest = hashlib.sha256(
+            bytes(genes)
+        ).digest()
+
+        seed = int.from_bytes(
+            digest[:8],
+            "big"
+        )
+
+        self.rng = random.Random(seed)
+
+        self.reset()
+
+
+    # ==================================================
+    # 게임 초기화
+    # ==================================================
+
+    def reset(self):
+
+        # 막대 위치
+        self.bar_x = WIDTH // 2 - BAR_WIDTH // 2
+
+        # 공 위치
+        self.ball_x = WIDTH // 2
+        self.ball_y = HEIGHT // 2
+
+        # 공 속도
+        self.ball_speed_x = INITIAL_BALL_SPEED_X
+        self.ball_speed_y = INITIAL_BALL_SPEED_Y
+
+        # 점수
+        self.score = 0
+
+        # 생존 시간
+        self.frames = 0
+
+        # 생존 여부
+        self.alive = True
+
+
+    # ==================================================
+    # 공의 진행 방향 회전
+    # ==================================================
+
+    def rotate_velocity(self, angle_degrees):
+
+        radians = math.radians(angle_degrees)
+
+        vx = self.ball_speed_x
+        vy = self.ball_speed_y
+
+        speed = math.hypot(vx, vy)
+
+        angle = math.atan2(vy, vx)
+
+        new_angle = angle + radians
+
+        self.ball_speed_x = speed * math.cos(new_angle)
+        self.ball_speed_y = speed * math.sin(new_angle)
+
+
+    # ==================================================
+    # 벽 충돌 처리
+    # ==================================================
+
+    def wall_collision(self):
+
+        # --------------------------------
+        # 왼쪽 벽
+        # --------------------------------
+
+        if self.ball_x - BALL_RADIUS <= WALL:
+
+            self.ball_x = WALL + BALL_RADIUS
+
+            # 기본 반사
+            self.ball_speed_x *= -1
+
+            # -5 ~ +5도 무작위 회전
+            angle = self.rng.uniform(
+                -WALL_ANGLE,
+                WALL_ANGLE
+            )
+
+            self.rotate_velocity(angle)
+
+            # 왼쪽 벽에서 반드시 오른쪽으로 진행
+            self.ball_speed_x = abs(
+                self.ball_speed_x
+            )
+
+
+        # --------------------------------
+        # 오른쪽 벽
+        # --------------------------------
+
+        elif self.ball_x + BALL_RADIUS >= WIDTH - WALL:
+
+            self.ball_x = WIDTH - WALL - BALL_RADIUS
+
+            self.ball_speed_x *= -1
+
+            angle = self.rng.uniform(
+                -WALL_ANGLE,
+                WALL_ANGLE
+            )
+
+            self.rotate_velocity(angle)
+
+            # 오른쪽 벽에서 반드시 왼쪽으로 진행
+            self.ball_speed_x = -abs(
+                self.ball_speed_x
+            )
+
+
+        # --------------------------------
+        # 위쪽 벽
+        # --------------------------------
+
+        if self.ball_y - BALL_RADIUS <= WALL:
+
+            self.ball_y = WALL + BALL_RADIUS
+
+            self.ball_speed_y *= -1
+
+            angle = self.rng.uniform(
+                -WALL_ANGLE,
+                WALL_ANGLE
+            )
+
+            self.rotate_velocity(angle)
+
+            # 위쪽 벽에서 반드시 아래쪽으로 진행
+            self.ball_speed_y = abs(
+                self.ball_speed_y
+            )
+
+
+    # ==================================================
+    # 막대 충돌 처리
+    # ==================================================
+
+    def bar_collision(self):
+
+        ball_rect_left = int(
+            self.ball_x - BALL_RADIUS
+        )
+
+        ball_rect_top = int(
+            self.ball_y - BALL_RADIUS
+        )
+
+        ball_rect = (
+            ball_rect_left,
+            ball_rect_top,
+            BALL_RADIUS * 2,
+            BALL_RADIUS * 2
+        )
+
+        bar_rect = (
+            int(self.bar_x),
+            BAR_Y,
+            BAR_WIDTH,
+            BAR_HEIGHT
+        )
+
+        ball_left, ball_top, ball_width, ball_height = ball_rect
+
+        bar_left, bar_top, bar_width, bar_height = bar_rect
+
+        collision = (
+            ball_left < bar_left + bar_width
+            and ball_left + ball_width > bar_left
+            and ball_top < bar_top + bar_height
+            and ball_top + ball_height > bar_top
+        )
+
+        if collision and self.ball_speed_y > 0:
+
+            # 공을 막대 위에 위치시킴
+            self.ball_y = BAR_Y - BALL_RADIUS
+
+            # 현재 충돌 직전 속력
+            old_speed = math.hypot(
+                self.ball_speed_x,
+                self.ball_speed_y
+            )
+
+            # 막대에 맞은 위치
+            hit_position = (
+                self.ball_x - (self.bar_x + BAR_WIDTH / 2)
+            ) / (BAR_WIDTH / 2)
+
+            # 기존 게임의 반사 방향 규칙
+            new_vx = hit_position * 7
+
+            if abs(new_vx) < 2:
+
+                new_vx = (
+                    2 if self.ball_speed_x >= 0 else -2
+                )
+
+            new_vy = -abs(self.ball_speed_y)
+
+            # --------------------------------
+            # 속력 1% 증가
+            # --------------------------------
+
+            target_speed = old_speed * SPEED_INCREASE
+
+            # 새로운 진행 방향의 크기
+            direction_speed = math.hypot(
+                new_vx,
+                new_vy
+            )
+
+            # 방향은 유지하고 속력만 조절
+            scale = target_speed / direction_speed
+
+            self.ball_speed_x = new_vx * scale
+            self.ball_speed_y = new_vy * scale
+
+            # 점수 증가
+            self.score += 1
+
+
+    # ==================================================
+    # 공 이동 및 충돌 판정
+    # ==================================================
+
+    def move_ball(self):
+
+        # 현재 속도에 따라 서브스텝 개수 결정
+        max_speed = max(
+            abs(self.ball_speed_x),
+            abs(self.ball_speed_y)
+        )
+
+        substeps = max(
+            1,
+            math.ceil(max_speed / MAX_SUBSTEP_DISTANCE)
+        )
+
+        for _ in range(substeps):
+
+            if not self.alive:
+                break
+
+            # 현재 속도를 기준으로 조금씩 이동
+            self.ball_x += (
+                self.ball_speed_x / substeps
+            )
+
+            self.ball_y += (
+                self.ball_speed_y / substeps
+            )
+
+            # 벽 충돌
+            self.wall_collision()
+
+            # 막대 충돌
+            self.bar_collision()
+
+            # 공이 화면 아래로 떨어짐
+            if self.ball_y - BALL_RADIUS > HEIGHT:
+
+                self.alive = False
+
+                break
+
+
+    # ==================================================
+    # 한 프레임 진행
+    # ==================================================
+
+    def step(self):
+
+        if not self.alive:
+            return
+
+        self.frames += 1
+
+        # --------------------------------
+        # 1. 공의 격자 좌표 계산
+        # --------------------------------
+
+        col = int(
+            self.ball_x / WIDTH * GRID_SIZE
+        )
+
+        row = int(
+            self.ball_y / HEIGHT * GRID_SIZE
+        )
+
+        col = max(
+            0,
+            min(GRID_SIZE - 1, col)
+        )
+
+        row = max(
+            0,
+            min(GRID_SIZE - 1, row)
+        )
+
+        gene_index = row * GRID_SIZE + col
+
+        gene = self.genes[gene_index]
+
+
+        # --------------------------------
+        # 2. 막대와 공의 상대 위치
+        # --------------------------------
+
+        bar_center = self.bar_x + BAR_WIDTH / 2
+
+        if bar_center < self.ball_x:
+
+            action = gene // 3
+
+        elif bar_center > self.ball_x:
+
+            action = gene % 3
+
+        else:
+
+            action = 0
+
+
+        # --------------------------------
+        # 3. AI 행동
+        # --------------------------------
+
+        if action == 0:
+
+            pass
+
+        elif action == 1:
+
+            self.bar_x -= BAR_SPEED
+
+        elif action == 2:
+
+            self.bar_x += BAR_SPEED
+
+
+        # --------------------------------
+        # 4. 막대 벽 제한
+        # --------------------------------
+
+        self.bar_x = max(
+            WALL,
+            min(
+                WIDTH - WALL - BAR_WIDTH,
+                self.bar_x
+            )
+        )
+
+
+        # --------------------------------
+        # 5. 공 이동
+        # --------------------------------
+
+        self.move_ball()
+
+
+        # --------------------------------
+        # 6. 최대 프레임 제한
+        # --------------------------------
+
+        if self.frames >= MAX_FRAMES:
+
+            self.alive = False
+
+
+
+# ==================================================
+# 5. 랜덤 유전자 생성
+# ==================================================
+
+def create_random_genome():
+
+    return [
+        random.randint(0, 8)
+        for _ in range(GENE_COUNT)
+    ]
+
+
+
+# ==================================================
+# 6. 자식 생성
+# ==================================================
+
+def create_child(parents):
+
+    parent_a, parent_b = random.sample(
+        parents,
+        2
+    )
+
+    child = []
+
+    for i in range(GENE_COUNT):
+
+        # 유전자 교차
+        if random.random() < 0.5:
+
+            gene = parent_a[i]
+
+        else:
+
+            gene = parent_b[i]
+
+
+        # 돌연변이
+        if random.random() < MUTATION_RATE:
+
+            possible_values = [
+                value
+                for value in range(9)
+                if value != gene
+            ]
+
+            gene = random.choice(
+                possible_values
+            )
+
+        child.append(gene)
+
+    return child
+
+
+
+# ==================================================
+# 7. 유전자 불러오기
+# ==================================================
+
+def load_elites():
+
+    if not SAVE_DIR.is_dir():
+
+        print("유전자 폴더가 없습니다.")
+
+        return None
+
+    try:
+
+        files = list(
+            SAVE_DIR.glob("*.txt")
+        )
+
+        expected_names = {
+            f"gene_{i + 1:02d}.txt"
+            for i in range(ELITE_COUNT)
+        }
+
+        actual_names = {
+            file.name
+            for file in files
+        }
+
+        if actual_names != expected_names:
+
+            print("유전자 파일 개수 또는 이름 오류.")
+
+            return None
+
+
+        genomes = []
+
+        for i in range(ELITE_COUNT):
+
+            file_path = get_gene_filename(i)
+
+            content = file_path.read_text(
+                encoding="ascii"
+            ).strip()
+
+            if len(content) != GENE_COUNT:
+
+                print(f"{file_path.name}: 길이 오류")
+
+                return None
+
+            if any(
+                char not in "012345678"
+                for char in content
+            ):
+
+                print(f"{file_path.name}: 값 오류")
+
+                return None
+
+            genomes.append([
+                int(char)
+                for char in content
+            ])
+
+
+        print("기존 유전자 16개 불러오기 성공.")
+
+        return genomes
+
+    except (OSError, UnicodeError) as e:
+
+        print(f"파일 읽기 오류: {e}")
+
+        return None
+
+
+
+# ==================================================
+# 8. 유전자 저장
+# ==================================================
+
+def save_elites(genomes):
+
+    if len(genomes) != ELITE_COUNT:
+
+        raise ValueError("유전자는 반드시 16개여야 합니다.")
+
+    SAVE_DIR.mkdir(
+        parents=True,
+        exist_ok=True
+    )
+
+    expected_names = set()
+
+    for i, genome in enumerate(genomes):
+
+        if len(genome) != GENE_COUNT:
+            raise ValueError("유전자 길이 오류")
+
+        if any(gene not in range(9) for gene in genome):
+            raise ValueError("유전자 값 오류")
+
+        file_path = get_gene_filename(i)
+
+        expected_names.add(file_path.name)
+
+        content = "".join(
+            str(gene)
+            for gene in genome
+        )
+
+        temp_path = file_path.with_name(
+            file_path.name + ".tmp"
+        )
+
+        temp_path.write_text(
+            content,
+            encoding="ascii"
+        )
+
+        temp_path.replace(file_path)
+
+
+    # 불필요한 TXT 파일 삭제
+    for file_path in SAVE_DIR.glob("*.txt"):
+
+        if file_path.name not in expected_names:
+
+            file_path.unlink()
+
+    print("유전자 16개 저장 완료.")
+
+
+
+# ==================================================
+# 9. 개체 집단 생성
+# ==================================================
+
+def create_population(genomes):
+
+    return [
+        Agent(genome)
+        for genome in genomes
+    ]
+
+
+
+# ==================================================
+# 10. 생존 개체 선별
+# ==================================================
+
+def select_elites(population):
+
+    ranked = sorted(
+        population,
+        key=lambda agent: (
+            agent.frames,
+            agent.score
+        ),
+        reverse=True
+    )
+
+    return ranked[:ELITE_COUNT]
+
+
+
+# ==================================================
+# 11. 한 세대 시뮬레이션
+# ==================================================
+
+def run_generation(population, generation):
+
+    simulation_frame = 0
+
+    while True:
+
+        # 모든 개체 한 프레임 진행
+        for agent in population:
+
+            if agent.alive:
+
+                agent.step()
+
+        simulation_frame += 1
+
+
+        # 현재 생존자 수
+        alive_count = sum(
+            1
+            for agent in population
+            if agent.alive
+        )
+
+
+        # 진행 상황 출력
+        if simulation_frame % 2000 == 0:
+
+            dead_count = POPULATION_SIZE - alive_count
+
+            best_score = max(
+                agent.score
+                for agent in population
+            )
+
+            print(
+                f"\r세대: {generation} | "
+                f"진행: {simulation_frame} | "
+                f"탈락: {dead_count}/64 | "
+                f"생존: {alive_count} | "
+                f"최고 점수: {best_score}",
+                end="",
+                flush=True
+            )
+
+
+        # 16개 이하 생존 시 종료
+        if alive_count <= ELITE_COUNT:
+
+            break
+
+
+    print()
+
+    elites = select_elites(population)
+
+    return elites
+
+
+
+# ==================================================
+# 12. 다음 세대 생성
+# ==================================================
+
+def create_next_generation(elites):
+
+    parent_genomes = [
+        agent.genes[:]
+        for agent in elites
+    ]
+
+    # 부모 16개 저장
+    save_elites(parent_genomes)
+
+    # 부모 16개 보존
+    next_genomes = parent_genomes[:]
+
+    # 자식 48개 생성
+    for _ in range(CHILD_COUNT):
+
+        child = create_child(parent_genomes)
+
+        next_genomes.append(child)
+
+    return next_genomes
+
+
+
+# ==================================================
+# 13. 메인 프로그램
+# ==================================================
+
+def main():
+
+    print("======================================")
+    print("       AI SHULKER GENETIC TRAINING")
+    print("======================================")
+
+    print()
+    print(f"격자: {GRID_SIZE} x {GRID_SIZE}")
+    print(f"개체: {POPULATION_SIZE}")
+    print(f"생존 개체: {ELITE_COUNT}")
+    print(f"돌연변이 확률: {MUTATION_RATE * 100}%")
+    print(f"점수당 속도 증가: {(SPEED_INCREASE - 1) * 100}%")
+    print(f"벽 충돌 각도 변화: +/- {WALL_ANGLE} degrees")
+
+
+    # --------------------------------
+    # 기존 유전자 불러오기
+    # --------------------------------
+
+    parents = load_elites()
+
+    if parents is not None:
+
+        print("\n기존 유전자 기반으로 학습을 이어갑니다.")
+
+        genomes = parents[:]
+
+        for _ in range(CHILD_COUNT):
+
+            genomes.append(
+                create_child(parents)
+            )
+
+    else:
+
+        print("\n무작위 유전자 64개로 새로 시작합니다.")
+
+        genomes = [
+            create_random_genome()
+            for _ in range(POPULATION_SIZE)
+        ]
+
+
+    # --------------------------------
+    # 최초 개체 집단
+    # --------------------------------
+
+    population = create_population(genomes)
+
+    generation = 1
+
+
+    # --------------------------------
+    # 세대 반복
+    # --------------------------------
+
+    while True:
+
+        print()
+        print("======================================")
+        print(f" GENERATION {generation}")
+        print("======================================")
+
+
+        # 시뮬레이션
+        elites = run_generation(
+            population,
+            generation
+        )
+
+
+        # --------------------------------
+        # 결과 통계
+        # --------------------------------
+
+        scores = [
+            agent.score
+            for agent in elites
+        ]
+
+        frames = [
+            agent.frames
+            for agent in elites
+        ]
+
+        print("\n[세대 결과]")
+
+        print(f"최고 점수: {max(scores)}")
+
+        print(
+            f"평균 점수: "
+            f"{sum(scores) / len(scores):.2f}"
+        )
+
+        print(f"최저 점수: {min(scores)}")
+
+        print(f"최대 생존 시간: {max(frames)}")
+
+
+        # --------------------------------
+        # 다음 세대
+        # --------------------------------
+
+        next_genomes = create_next_generation(
+            elites
+        )
+
+        print("자식 48개 생성 완료.")
+
+
+        population = create_population(
+            next_genomes
+        )
+
+        generation += 1
+
+
+
+# ==================================================
+# 14. 실행
+# ==================================================
+
+if __name__ == "__main__":
+
+    try:
+
+        main()
+
+    except KeyboardInterrupt:
+
+        print("\n프로그램 종료.")
+        print("마지막으로 저장된 유전자는 유지됩니다.")
